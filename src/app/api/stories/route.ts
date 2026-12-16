@@ -145,6 +145,7 @@ export async function POST(req: NextRequest) {
           pages: scriptPages,
           styleId,
           characters: updatedCharacters,
+          aspectRatio: body.aspectRatio || "1:1",
         });
     if (pagesResult.warning) warnings.push(pagesResult.warning);
 
