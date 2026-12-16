@@ -89,7 +89,7 @@ async function callGeminiImage(params: {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-nano-banana-2.1:generateContent?key=${params.apiKey}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-nano-banana-3:generateContent?key=${params.apiKey}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -177,8 +177,8 @@ async function callFalImage(params: {
 
     const endpoint =
       validRefs.length > 0
-        ? "https://fal.run/fal-ai/nano-banana-2/edit"
-        : "https://fal.run/fal-ai/nano-banana-2";
+        ? "https://fal.run/fal-ai/nano-banana-3/edit"
+        : "https://fal.run/fal-ai/nano-banana-3";
 
     const aspectField = params.aspectRatio ? { aspect_ratio: params.aspectRatio } : {};
     const payload =
@@ -253,7 +253,7 @@ export async function generateBaseCharacter(params: {
         return {
           illustrationUrl: imageUrl,
           mode: "ai",
-          providerInfo: "Gemini (gemini-nano-banana-2.1)",
+          providerInfo: "Gemini (gemini-nano-banana-3)",
         };
       }
       warning = error;
@@ -272,7 +272,7 @@ export async function generateBaseCharacter(params: {
       return {
         illustrationUrl: imageUrl,
         mode: "ai",
-        providerInfo: "Fal.ai (nano-banana-2)",
+        providerInfo: "Fal.ai (nano-banana-3)",
       };
     }
     warning = error || warning;
@@ -328,7 +328,7 @@ Devuelve JSON válido con esta estructura exacta:
 Reglas estrictas:
 1. Cada página debe continuar lógicamente la historia de la página anterior.
 2. Todo ("title", "dedication", "text") debe estar escrito en ${langLabel} natural y rico.
-3. En "scenePrompt", describe en inglés la escena visual concreta de ESA página incluyendo los rasgos físicos/ropa exactos de los personajes que aparecen en ella.`;
+3. En "scenePrompt", describe en inglés la escena visual concreta de ESA página incluyendo los rasgos físicos y la MISMA ropa/accesorios exactos de cada personaje que aparece en ella para mantener coherencia visual en todo el libro.`;
 
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${geminiKey}`,
@@ -415,6 +415,7 @@ export async function generateSingleSceneImage(params: {
   styleId: IllustrationStyleId;
   characters: CharacterInput[];
   styleAnchorImage?: string;
+  previousPageImage?: string;
   aspectRatio?: ImageAspectRatio;
   fallbackIndex?: number;
 }): Promise<{ imageUrl: string; mode: "ai" | "demo"; warning?: string }> {
@@ -454,7 +455,7 @@ export async function generateSingleSceneImage(params: {
       c.baseIllustrationUrl &&
       isCleanCharacterRef(c.baseIllustrationUrl) &&
       !seen.has(c.baseIllustrationUrl) &&
-      refImages.length < 5
+      refImages.length < 4
     ) {
       seen.add(c.baseIllustrationUrl);
       refImages.push(c.baseIllustrationUrl);
@@ -474,6 +475,19 @@ export async function generateSingleSceneImage(params: {
     refImages.push(params.styleAnchorImage);
     refLabels.push(
       `Reference image ${refImages.length}: Visual consistency anchor from Page 1 of this exact book — match the EXACT same character faces, proportions, clothing, and rendering style.`
+    );
+  }
+
+  if (
+    params.previousPageImage &&
+    isCleanCharacterRef(params.previousPageImage) &&
+    !seen.has(params.previousPageImage) &&
+    refImages.length < 6
+  ) {
+    seen.add(params.previousPageImage);
+    refImages.push(params.previousPageImage);
+    refLabels.push(
+      `Reference image ${refImages.length}: Immediately preceding page of this book — maintain visual continuity of clothing, lighting, and character appearance.`
     );
   }
 
@@ -538,15 +552,24 @@ export async function generateConsistentStoryPages(params: {
   pages: { pageNumber: number; text: string; scenePrompt: string; imageUrl?: string }[];
   styleId: IllustrationStyleId;
   characters: CharacterInput[];
+  aspectRatio?: ImageAspectRatio;
 }): Promise<{ pages: StoryPage[]; mode: "ai" | "demo"; warning?: string }> {
   const results: StoryPage[] = [];
   let usedAi = false;
   let lastWarning: string | undefined;
   let quotaBlocked = false;
+  let styleAnchorImage: string | undefined;
+  let previousPageImage: string | undefined;
 
   for (let i = 0; i < params.pages.length; i++) {
     const p = params.pages[i];
     if (p.imageUrl) {
+      if (!styleAnchorImage && isCleanCharacterRef(p.imageUrl)) {
+        styleAnchorImage = p.imageUrl;
+      }
+      if (isCleanCharacterRef(p.imageUrl)) {
+        previousPageImage = p.imageUrl;
+      }
       results.push({
         pageNumber: p.pageNumber,
         text: p.text,
@@ -574,11 +597,18 @@ export async function generateConsistentStoryPages(params: {
       scenePrompt: p.scenePrompt,
       styleId: params.styleId,
       characters: params.characters,
+      styleAnchorImage,
+      previousPageImage,
+      aspectRatio: params.aspectRatio,
       fallbackIndex: i,
     });
 
     if (res.mode === "ai") {
       usedAi = true;
+      if (!styleAnchorImage) {
+        styleAnchorImage = res.imageUrl;
+      }
+      previousPageImage = res.imageUrl;
       // Pequeña pausa entre páginas para evitar rate-limit 429
       if (i < params.pages.length - 1) await sleep(800);
     } else if (res.warning) {
